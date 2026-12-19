@@ -1,0 +1,18 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-sans: var(--font-jakarta), ui-sans-serif, system-ui, -apple-system, sans-serif;
+}
+
+:root {
+  --brand-blue: #0b4fb8;
+  --brand-navy: #072d6b;
+  --brand-surface: #f4f7fc;
+  --brand-amber: #f59e0b;
+}
+
+body {
+  background-color: var(--brand-surface);
+  color: #0f172a;
+  font-family: var(--font-sans);
+}
