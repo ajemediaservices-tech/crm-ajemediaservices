@@ -10,7 +10,12 @@ import {
   getDemoStore,
   resolveTeamMemberByRole,
 } from "@/lib/data/crm-repository";
-import { createShortCode, slugify } from "@/lib/format";
+import {
+  createShortCode,
+  isUuid,
+  nextUniqueDocNumber,
+  slugify,
+} from "@/lib/format";
 import {
   createServerSupabaseClient,
   isSupabaseServerConfigured,
@@ -256,7 +261,15 @@ export async function deleteTeamMemberAction(formData: FormData) {
 // CLIENT & PROJECT CRUD
 // ============================================================================
 
-export async function createClientWithProjectAction(formData: FormData) {
+export interface ClientCreateState {
+  error: string | null;
+  success: string | null;
+}
+
+export async function createClientWithProjectAction(
+  _prevState: ClientCreateState,
+  formData: FormData
+): Promise<ClientCreateState> {
   const name = String(formData.get("name") ?? "").trim();
   const picName = String(formData.get("picName") ?? "").trim();
   const whatsapp = String(formData.get("whatsapp") ?? "").trim();
@@ -277,7 +290,9 @@ export async function createClientWithProjectAction(formData: FormData) {
   const paymentScheme = String(formData.get("paymentScheme") ?? "dp_50_50");
   const dueDate = String(formData.get("dueDate") ?? "") || null;
 
-  if (!name || !picName) return;
+  if (!name || !picName) {
+    return { error: "Nama bisnis dan PIC wajib diisi.", success: null };
+  }
 
   const catalogItem = PACKAGE_CATALOG.find((p) => p.name === packageName);
   const contractValueIdr =
@@ -293,9 +308,17 @@ export async function createClientWithProjectAction(formData: FormData) {
     ? `${baseSlug}-${Math.random().toString(36).slice(2, 5)}`
     : baseSlug;
 
-  const nowIso = new Date().toISOString();
-  const invPrefix = `INV/${new Date().getFullYear()}/${String(new Date().getMonth() + 1).padStart(2, "0")}/${String(bundle.invoices.length + 1).padStart(3, "0")}`;
-  const mouNumber = `MOU/AJM/${new Date().getFullYear()}/${String(new Date().getMonth() + 1).padStart(2, "0")}/${String(bundle.mous.length + 1).padStart(3, "0")}`;
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const ym = `${now.getFullYear()}/${String(now.getMonth() + 1).padStart(2, "0")}`;
+  const invPrefix = nextUniqueDocNumber(
+    `INV/${ym}`,
+    bundle.invoices.map((i) => i.invoiceNumber)
+  );
+  const mouNumber = nextUniqueDocNumber(
+    `MOU/AJM/${ym}`,
+    bundle.mous.map((m) => m.mouNumber)
+  );
 
   if (!isSupabaseServerConfigured()) {
     const store = getDemoStore();
@@ -439,10 +462,14 @@ export async function createClientWithProjectAction(formData: FormData) {
     }
 
     revalidateAllCrmPaths(slug);
-    return;
+    return { error: null, success: `Klien "${name}" berhasil ditambahkan.` };
   }
 
   const supabase = await createServerSupabaseClient();
+  const actorUuid = isUuid(bundle.currentUser.id)
+    ? bundle.currentUser.id
+    : null;
+
   const { data: clientData, error: clientErr } = await supabase
     .from("clients")
     .insert({
@@ -455,13 +482,16 @@ export async function createClientWithProjectAction(formData: FormData) {
       segment,
       currency,
       lead_source: leadSource,
-      created_by: bundle.currentUser.id,
+      created_by: actorUuid,
     })
     .select()
     .single();
 
   if (clientErr || !clientData) {
-    throw new Error(clientErr?.message ?? "Gagal membuat klien");
+    return {
+      error: `Gagal membuat klien: ${clientErr?.message ?? "Unknown error"}`,
+      success: null,
+    };
   }
 
   const { data: projectData, error: projErr } = await supabase
@@ -474,17 +504,21 @@ export async function createClientWithProjectAction(formData: FormData) {
       stage: "penawaran_dp",
       currency,
       contract_value_idr: contractValueIdr,
-      lead_pic_id: bundle.currentUser.id,
+      lead_pic_id: actorUuid,
       due_date: dueDate,
     })
     .select()
     .single();
 
   if (projErr || !projectData) {
-    throw new Error(projErr?.message ?? "Gagal membuat proyek");
+    await supabase.from("clients").delete().eq("id", clientData.id);
+    return {
+      error: `Gagal membuat proyek: ${projErr?.message ?? "Unknown error"}`,
+      success: null,
+    };
   }
 
-  await Promise.all([
+  const [briefRes, mouRes] = await Promise.all([
     supabase.from("briefs").insert({
       project_id: projectData.id,
       target_golive: dueDate,
@@ -497,10 +531,18 @@ export async function createClientWithProjectAction(formData: FormData) {
     }),
   ]);
 
+  if (briefRes.error || mouRes.error) {
+    await supabase.from("clients").delete().eq("id", clientData.id);
+    return {
+      error: `Gagal membuat Brief/MoU: ${briefRes.error?.message ?? mouRes.error?.message}`,
+      success: null,
+    };
+  }
+
   if (paymentScheme === "dp_50_50") {
     const half = Math.round(contractValueIdr / 2);
     const rest = contractValueIdr - half;
-    await supabase.from("invoices").insert([
+    const { error: invErr } = await supabase.from("invoices").insert([
       {
         project_id: projectData.id,
         invoice_number: `${invPrefix}-DP`,
@@ -522,8 +564,15 @@ export async function createClientWithProjectAction(formData: FormData) {
         due_date: dueDate,
       },
     ]);
+    if (invErr) {
+      await supabase.from("clients").delete().eq("id", clientData.id);
+      return {
+        error: `Gagal membuat Invoice: ${invErr.message}`,
+        success: null,
+      };
+    }
   } else {
-    await supabase.from("invoices").insert({
+    const { error: invErr } = await supabase.from("invoices").insert({
       project_id: projectData.id,
       invoice_number: invPrefix,
       short_code: createShortCode("ajm"),
@@ -533,6 +582,13 @@ export async function createClientWithProjectAction(formData: FormData) {
       amount_idr_net: contractValueIdr,
       due_date: dueDate,
     });
+    if (invErr) {
+      await supabase.from("clients").delete().eq("id", clientData.id);
+      return {
+        error: `Gagal membuat Invoice: ${invErr.message}`,
+        success: null,
+      };
+    }
   }
 
   if (defaultPassthrough > 0) {
@@ -541,11 +597,12 @@ export async function createClientWithProjectAction(formData: FormData) {
       description: `Modal Domain & Hosting (${packageName})`,
       category: "Domain & Hosting",
       amount_idr: defaultPassthrough,
-      recorded_by: bundle.currentUser.id,
+      recorded_by: actorUuid,
     });
   }
 
   revalidateAllCrmPaths(slug);
+  return { error: null, success: `Klien "${name}" berhasil ditambahkan.` };
 }
 
 export async function updateClientAction(formData: FormData) {
@@ -936,9 +993,14 @@ export async function createInvoiceAction(formData: FormData) {
 
   if (!projectId || amountIdrNet <= 0) return;
 
-  const invNum = `INV/${new Date().getFullYear()}/${String(new Date().getMonth() + 1).padStart(2, "0")}/${String(bundle.invoices.length + 1).padStart(3, "0")}-${Math.random().toString(36).slice(2, 4).toUpperCase()}`;
+  const now = new Date();
+  const ym = `${now.getFullYear()}/${String(now.getMonth() + 1).padStart(2, "0")}`;
+  const invNum = nextUniqueDocNumber(
+    `INV/${ym}`,
+    bundle.invoices.map((i) => i.invoiceNumber)
+  );
   const shortCode = createShortCode("ajm");
-  const nowIso = new Date().toISOString();
+  const nowIso = now.toISOString();
 
   if (!isSupabaseServerConfigured()) {
     const store = getDemoStore();
@@ -1023,6 +1085,9 @@ export async function updateInvoiceAction(formData: FormData) {
   }
 
   const supabase = await createServerSupabaseClient();
+  const actorUuid = isUuid(bundle.currentUser.id)
+    ? bundle.currentUser.id
+    : null;
   await supabase
     .from("invoices")
     .update({
@@ -1033,7 +1098,7 @@ export async function updateInvoiceAction(formData: FormData) {
       due_date: dueDate,
       payment_method: paymentMethod,
       paid_at: status === "paid" ? nowIso : null,
-      verified_by: status === "paid" ? bundle.currentUser.id : null,
+      verified_by: status === "paid" ? actorUuid : null,
     })
     .eq("id", invoiceId);
 
@@ -1089,10 +1154,13 @@ export async function markInvoicePaidAction(formData: FormData) {
   }
 
   const supabase = await createServerSupabaseClient();
+  const actorUuid = isUuid(bundle.currentUser.id)
+    ? bundle.currentUser.id
+    : null;
   const payload: Record<string, unknown> = {
     status: "paid",
     paid_at: nowIso,
-    verified_by: bundle.currentUser.id,
+    verified_by: actorUuid,
   };
   if (paidIdrOverride > 0) {
     payload.amount_idr_net = Math.round(paidIdrOverride);
@@ -1134,12 +1202,15 @@ export async function addPassthroughCostAction(formData: FormData) {
   }
 
   const supabase = await createServerSupabaseClient();
+  const actorUuid = isUuid(bundle.currentUser.id)
+    ? bundle.currentUser.id
+    : null;
   await supabase.from("passthrough_costs").insert({
     project_id: projectId,
     description,
     category,
     amount_idr: amountIdr,
-    recorded_by: bundle.currentUser.id,
+    recorded_by: actorUuid,
     incurred_at: today,
   });
 
@@ -1214,11 +1285,14 @@ export async function addOpexExpenseAction(
   }
 
   const supabase = await createServerSupabaseClient();
+  const actorUuid = isUuid(bundle.currentUser.id)
+    ? bundle.currentUser.id
+    : null;
   const { error } = await supabase.from("opex_transactions").insert({
     type: "expense",
     description,
     amount_idr: amountIdr,
-    recorded_by: bundle.currentUser.id,
+    recorded_by: actorUuid,
     transaction_date: transactionDate,
   });
 

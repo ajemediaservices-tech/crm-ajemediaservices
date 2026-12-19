@@ -1,11 +1,12 @@
 import Link from "next/link";
-import { Pencil, Plus, Search, Trash2 } from "lucide-react";
+import { Pencil, Search, Trash2 } from "lucide-react";
 import {
-  createClientWithProjectAction,
   deleteClientAction,
   updateClientAction,
 } from "@/app/actions/crm";
-import { PACKAGE_CATALOG, PROJECT_STAGES } from "@/lib/constants/team";
+import { CreateClientForm } from "@/components/CreateClientForm";
+import { SubmitButton } from "@/components/SubmitButton";
+import { PROJECT_STAGES } from "@/lib/constants/team";
 import { getCrmBundle } from "@/lib/data/crm-repository";
 import { calculateProjectSplit } from "@/lib/finance/calculateSplit";
 import { formatIdr } from "@/lib/format";
@@ -26,176 +27,8 @@ export default async function ClientsPage() {
         </p>
       </div>
 
-      {/* Add Client + Project Form */}
-      <details className="rounded-2xl bg-white border border-slate-200 shadow-xs group">
-        <summary className="px-5 py-4 cursor-pointer list-none flex items-center justify-between">
-          <div className="flex items-center gap-2 text-sm font-bold text-[#0b4fb8]">
-            <Plus className="h-4 w-4" />
-            <span>Tambah Klien & Proyek Baru</span>
-          </div>
-          <span className="text-xs text-slate-400 group-open:hidden">
-            Klik untuk membuka form
-          </span>
-        </summary>
-
-        <form
-          action={createClientWithProjectAction}
-          className="px-5 pb-5 pt-2 border-t border-slate-100 grid grid-cols-1 md:grid-cols-3 gap-4"
-        >
-          <div>
-            <label className="block text-xs font-semibold text-slate-600 mb-1">
-              Nama Bisnis / Klien *
-            </label>
-            <input
-              name="name"
-              required
-              placeholder="Contoh: Kopi Senja Semarang"
-              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-600 mb-1">
-              Nama PIC *
-            </label>
-            <input
-              name="picName"
-              required
-              placeholder="Nama pemilik / kontak utama"
-              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-600 mb-1">
-              No. WhatsApp
-            </label>
-            <input
-              name="whatsapp"
-              placeholder="0812-xxxx-xxxx"
-              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-600 mb-1">
-              Email Klien
-            </label>
-            <input
-              name="email"
-              type="email"
-              placeholder="klien@domain.com"
-              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-600 mb-1">
-              Kota / Negara
-            </label>
-            <input
-              name="city"
-              placeholder="Semarang / Singapore"
-              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-600 mb-1">
-              Segmen Klien
-            </label>
-            <select
-              name="segment"
-              defaultValue="UMKM"
-              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm bg-white"
-            >
-              <option value="UMKM">UMKM</option>
-              <option value="Perusahaan">Perusahaan</option>
-              <option value="Lembaga">Lembaga</option>
-              <option value="Coursework">Coursework</option>
-              <option value="White-Label /en/">White-Label /en/</option>
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-600 mb-1">
-              Paket Layanan (Rate Card ajemedia)
-            </label>
-            <select
-              name="packageName"
-              defaultValue="Company Profile"
-              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm bg-white"
-            >
-              {PACKAGE_CATALOG.map((pkg) => (
-                <option key={pkg.name} value={pkg.name}>
-                  {pkg.name} ({formatIdr(pkg.defaultPriceIdr)})
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-600 mb-1">
-              Nilai Kontrak IDR (Opsional / Override)
-            </label>
-            <input
-              name="contractValueIdr"
-              type="number"
-              min={0}
-              placeholder="Kosongkan untuk harga standar paket"
-              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-600 mb-1">
-              Skema Invoice Awal
-            </label>
-            <select
-              name="paymentScheme"
-              defaultValue="dp_50_50"
-              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm bg-white"
-            >
-              <option value="dp_50_50">DP 50% + Pelunasan 50%</option>
-              <option value="full_100">Lunas 100% di Muka / Retainer</option>
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-600 mb-1">
-              Judul Proyek (Opsional)
-            </label>
-            <input
-              name="projectTitle"
-              placeholder="Otomatis dari Paket & Nama Klien"
-              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-600 mb-1">
-              Sumber Lead
-            </label>
-            <input
-              name="leadSource"
-              defaultValue="WhatsApp / #mulai"
-              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-600 mb-1">
-              Target Deadline
-            </label>
-            <input
-              name="dueDate"
-              type="date"
-              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-            />
-          </div>
-
-          <div className="md:col-span-3 flex justify-end pt-2">
-            <button
-              type="submit"
-              className="rounded-xl bg-[#0b4fb8] hover:bg-[#072d6b] text-white text-xs font-bold px-5 py-2.5 transition cursor-pointer"
-            >
-              Simpan Klien, Brief, MoU & Invoice
-            </button>
-          </div>
-        </form>
-      </details>
+      {/* Add Client + Project Form (double-submit protected) */}
+      <CreateClientForm />
 
       {/* Client Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -238,13 +71,13 @@ export default async function ClientsPage() {
                     </span>
                     <form action={deleteClientAction}>
                       <input type="hidden" name="clientId" value={client.id} />
-                      <button
-                        type="submit"
+                      <SubmitButton
+                        idleText=""
                         className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 cursor-pointer"
                         title="Hapus klien"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+                      </SubmitButton>
                     </form>
                   </div>
                 </div>
