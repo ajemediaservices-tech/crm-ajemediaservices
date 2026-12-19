@@ -262,8 +262,7 @@ create policy "Team full access invoices" on public.invoices for all to authenti
 
 create policy "Team full access passthrough" on public.passthrough_costs for all to authenticated using (public.is_team_member()) with check (public.is_team_member());
 
-create policy "Team read opex" on public.opex_transactions for select to authenticated using (public.is_team_member());
-create policy "Admin/BE manage opex" on public.opex_transactions for all to authenticated using (public.can_manage_finance()) with check (public.can_manage_finance());
+create policy "Team full access opex" on public.opex_transactions for all to authenticated using (public.is_team_member()) with check (public.is_team_member());
 
 create policy "Team read payroll" on public.payroll_settlements for select to authenticated using (public.is_team_member());
 create policy "Admin/BE manage payroll" on public.payroll_settlements for all to authenticated using (public.can_manage_finance()) with check (public.can_manage_finance());

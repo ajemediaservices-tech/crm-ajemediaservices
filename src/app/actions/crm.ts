@@ -1168,10 +1168,21 @@ export async function deletePassthroughCostAction(formData: FormData) {
   revalidateAllCrmPaths(slug);
 }
 
-export async function addOpexExpenseAction(formData: FormData) {
+export interface OpexActionState {
+  error: string | null;
+  success: string | null;
+}
+
+export async function addOpexExpenseAction(
+  _prevState: OpexActionState,
+  formData: FormData
+): Promise<OpexActionState> {
   const bundle = await getCrmBundle();
   if (!bundle.currentUser.permissions.verifyPaymentsAndOpex) {
-    throw new Error("Akses ditolak: pencatatan pengeluaran operasional oleh Romi atau Ryan.");
+    return {
+      error: "Akses ditolak: akun Anda tidak memiliki izin mencatat pengeluaran OPEX.",
+      success: null,
+    };
   }
 
   const description = String(formData.get("description") ?? "").trim();
@@ -1180,7 +1191,12 @@ export async function addOpexExpenseAction(formData: FormData) {
     String(formData.get("transactionDate") ?? "") ||
     new Date().toISOString().slice(0, 10);
 
-  if (!description || amountIdr <= 0) return;
+  if (!description || amountIdr <= 0) {
+    return {
+      error: "Keterangan dan nominal (lebih dari 0) wajib diisi.",
+      success: null,
+    };
+  }
 
   if (!isSupabaseServerConfigured()) {
     const store = getDemoStore();
@@ -1194,11 +1210,11 @@ export async function addOpexExpenseAction(formData: FormData) {
       transactionDate,
     });
     revalidateAllCrmPaths();
-    return;
+    return { error: null, success: "Pengeluaran OPEX berhasil dicatat." };
   }
 
   const supabase = await createServerSupabaseClient();
-  await supabase.from("opex_transactions").insert({
+  const { error } = await supabase.from("opex_transactions").insert({
     type: "expense",
     description,
     amount_idr: amountIdr,
@@ -1206,7 +1222,15 @@ export async function addOpexExpenseAction(formData: FormData) {
     transaction_date: transactionDate,
   });
 
+  if (error) {
+    return {
+      error: `Gagal menyimpan ke Supabase: ${error.message}. Pastikan tabel profiles & policy RLS opex_transactions sudah diupdate.`,
+      success: null,
+    };
+  }
+
   revalidateAllCrmPaths();
+  return { error: null, success: "Pengeluaran OPEX berhasil disimpan." };
 }
 
 export async function updateOpexExpenseAction(formData: FormData) {
@@ -1235,7 +1259,7 @@ export async function updateOpexExpenseAction(formData: FormData) {
   }
 
   const supabase = await createServerSupabaseClient();
-  await supabase
+  const { error } = await supabase
     .from("opex_transactions")
     .update({
       description,
@@ -1243,6 +1267,10 @@ export async function updateOpexExpenseAction(formData: FormData) {
       transaction_date: transactionDate || undefined,
     })
     .eq("id", opexId);
+
+  if (error) {
+    throw new Error(`Gagal mengubah OPEX: ${error.message}`);
+  }
 
   revalidateAllCrmPaths();
 }
@@ -1266,6 +1294,14 @@ export async function deleteOpexExpenseAction(formData: FormData) {
   }
 
   const supabase = await createServerSupabaseClient();
-  await supabase.from("opex_transactions").delete().eq("id", opexId);
+  const { error } = await supabase
+    .from("opex_transactions")
+    .delete()
+    .eq("id", opexId);
+
+  if (error) {
+    throw new Error(`Gagal menghapus OPEX: ${error.message}`);
+  }
+
   revalidateAllCrmPaths();
 }

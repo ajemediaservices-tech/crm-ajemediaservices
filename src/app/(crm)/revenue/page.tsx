@@ -12,10 +12,10 @@ import {
   Wallet,
 } from "lucide-react";
 import {
-  addOpexExpenseAction,
   deleteOpexExpenseAction,
   updateOpexExpenseAction,
 } from "@/app/actions/crm";
+import { OpexExpenseForm } from "@/components/OpexExpenseForm";
 import { getCrmBundle } from "@/lib/data/crm-repository";
 import { calculateCompanyRevenue } from "@/lib/finance/calculateSplit";
 import { formatDateId, formatIdr } from "@/lib/format";
@@ -575,48 +575,9 @@ export default async function RevenuePage() {
             internet, hosting internal, iklan ajemedia).
           </p>
 
-          <form action={addOpexExpenseAction} className="space-y-3">
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                Keterangan Pengeluaran
-              </label>
-              <input
-                name="description"
-                required
-                placeholder="Contoh: Hosting Internal / Ads IG"
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                Nominal (IDR)
-              </label>
-              <input
-                name="amountIdr"
-                type="number"
-                required
-                min={1}
-                placeholder="250000"
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                Tanggal
-              </label>
-              <input
-                name="transactionDate"
-                type="date"
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
-              />
-            </div>
-            <button
-              type="submit"
-              className="w-full rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold py-2.5 cursor-pointer"
-            >
-              Simpan Pengeluaran OPEX
-            </button>
-          </form>
+          <OpexExpenseForm
+            defaultDate={new Date().toISOString().slice(0, 10)}
+          />
         </div>
       </div>
     </div>
