@@ -172,7 +172,17 @@ export function CrmShell({
           </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto">
+        <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto space-y-4">
+          {mode !== "supabase" && (
+            <div className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950">
+              <strong>Peringatan Koneksi Database:</strong> Environment
+              variable <code>NEXT_PUBLIC_SUPABASE_URL</code> /{" "}
+              <code>NEXT_PUBLIC_SUPABASE_ANON_KEY</code> belum terbaca di server
+              ini. Aplikasi berjalan di memori sementara (data akan hilang saat
+              restart/deploy). Pastikan variabel Supabase sudah dipasang di Build
+              &amp; Runtime environment.
+            </div>
+          )}
           {children}
         </main>
       </div>
