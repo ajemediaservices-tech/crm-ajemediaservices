@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
-    "test": "node --test src/lib/finance/__tests__/calculateSplit.test.ts src/lib/auth/__tests__/auth.test.ts",
+    "test": "node --test src/lib/finance/__tests__/calculateSplit.test.ts src/lib/auth/__tests__/auth.test.ts src/lib/__tests__/invoice-helpers.test.ts",
     "build:worker": "opennextjs-cloudflare build",
     "preview:cf": "opennextjs-cloudflare build && opennextjs-cloudflare preview",
     "deploy:cf": "opennextjs-cloudflare build && opennextjs-cloudflare deploy"

@@ -104,7 +104,11 @@ create table if not exists public.invoices (
   project_id uuid not null references public.projects(id) on delete cascade,
   invoice_number text not null unique,
   short_code text not null unique,
-  type text not null check (type in ('dp_50', 'pelunasan_50', 'full_100', 'retainer', 'passthrough')),
+  type text not null default 'custom' check (type in ('dp_50', 'pelunasan_50', 'full_100', 'retainer', 'passthrough', 'custom')),
+  type_label text not null default '',
+  title text not null default '',
+  description text not null default '',
+  items jsonb not null default '[]'::jsonb,
   currency text not null default 'IDR' check (currency in ('IDR', 'USD')),
   amount_original numeric(14,2) not null default 0,
   amount_idr_net bigint not null default 0,
@@ -114,6 +118,8 @@ create table if not exists public.invoices (
   due_date date,
   paid_at timestamptz,
   payment_method text not null default 'Transfer Bank IDR',
+  payment_instructions text not null default '',
+  notes text not null default '',
   verified_by uuid references public.profiles(id) on delete set null,
   created_at timestamptz not null default now()
 );
@@ -271,11 +277,17 @@ create policy "Admin/BE manage payroll" on public.payroll_settlements for all to
 -- SECURE PUBLIC INVOICE RPC (/pay/[shortCode])
 -- Exposes ONLY safe fields for a single invoice matching short_code.
 -- ============================================================================
+drop function if exists public.get_public_invoice(text);
+
 create or replace function public.get_public_invoice(p_short_code text)
 returns table (
   invoice_number text,
   short_code text,
   type text,
+  type_label text,
+  title text,
+  description text,
+  items jsonb,
   currency text,
   amount_original numeric,
   amount_idr_net bigint,
@@ -285,6 +297,8 @@ returns table (
   due_date date,
   paid_at timestamptz,
   payment_method text,
+  payment_instructions text,
+  notes text,
   project_title text,
   package_name text,
   client_name text,
@@ -298,6 +312,10 @@ as $$
     i.invoice_number,
     i.short_code,
     i.type,
+    i.type_label,
+    i.title,
+    i.description,
+    i.items,
     i.currency,
     i.amount_original,
     i.amount_idr_net,
@@ -307,6 +325,8 @@ as $$
     i.due_date,
     i.paid_at,
     i.payment_method,
+    i.payment_instructions,
+    i.notes,
     p.title as project_title,
     p.package_name,
     c.name as client_name,

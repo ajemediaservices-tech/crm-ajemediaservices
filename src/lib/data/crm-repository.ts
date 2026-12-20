@@ -2,6 +2,7 @@ import { cookies } from "next/headers";
 import { SESSION_COOKIE_NAME, verifySessionToken } from "@/lib/auth/token";
 import { TEAM_DIRECTORY } from "@/lib/constants/team";
 import { createInitialDemoBundle } from "@/lib/data/demo-seed";
+import { sanitizeInvoiceItems } from "@/lib/invoice-helpers";
 import {
   createServerSupabaseClient,
   isSupabaseServerConfigured,
@@ -212,15 +213,21 @@ export async function getCrmBundle(): Promise<CrmBundle> {
     invoiceNumber: r.invoice_number,
     shortCode: r.short_code,
     type: r.type,
+    typeLabel: r.type_label ?? "",
+    title: r.title ?? "",
+    description: r.description ?? "",
+    items: sanitizeInvoiceItems(r.items),
     currency: r.currency,
     amountOriginal: Number(r.amount_original ?? 0),
     amountIdrNet: Number(r.amount_idr_net ?? 0),
-    discountLabel: r.discount_label,
+    discountLabel: r.discount_label ?? "",
     discountIdr: Number(r.discount_idr ?? 0),
     status: r.status,
     dueDate: r.due_date,
     paidAt: r.paid_at,
-    paymentMethod: r.payment_method,
+    paymentMethod: r.payment_method ?? "",
+    paymentInstructions: r.payment_instructions ?? "",
+    notes: r.notes ?? "",
     verifiedBy: r.verified_by,
     createdAt: r.created_at,
   }));

@@ -17,6 +17,10 @@ import {
   slugify,
 } from "@/lib/format";
 import {
+  normalizeInvoiceType,
+  sanitizeInvoiceItems,
+} from "@/lib/invoice-helpers";
+import {
   createServerSupabaseClient,
   isSupabaseServerConfigured,
 } from "@/lib/supabase/server";
@@ -397,6 +401,10 @@ export async function createClientWithProjectAction(
           invoiceNumber: `${invPrefix}-FIN`,
           shortCode: createShortCode("fin"),
           type: "pelunasan_50",
+          typeLabel: "",
+          title: "",
+          description: "",
+          items: [],
           currency,
           amountOriginal: rest,
           amountIdrNet: rest,
@@ -406,6 +414,8 @@ export async function createClientWithProjectAction(
           dueDate,
           paidAt: null,
           paymentMethod: "Transfer Bank IDR",
+          paymentInstructions: "",
+          notes: "",
           verifiedBy: null,
           createdAt: nowIso,
         },
@@ -415,6 +425,10 @@ export async function createClientWithProjectAction(
           invoiceNumber: `${invPrefix}-DP`,
           shortCode: createShortCode("dp"),
           type: "dp_50",
+          typeLabel: "",
+          title: "",
+          description: "",
+          items: [],
           currency,
           amountOriginal: half,
           amountIdrNet: half,
@@ -424,17 +438,23 @@ export async function createClientWithProjectAction(
           dueDate,
           paidAt: null,
           paymentMethod: "Transfer Bank IDR",
+          paymentInstructions: "",
+          notes: "",
           verifiedBy: null,
           createdAt: nowIso,
         }
       );
-    } else {
+    } else if (paymentScheme !== "manual") {
       store.invoices.unshift({
         id: `inv-${Date.now()}-full`,
         projectId,
         invoiceNumber: invPrefix,
         shortCode: createShortCode("ajm"),
         type: category === "Retainer Bulanan" ? "retainer" : "full_100",
+        typeLabel: "",
+        title: "",
+        description: "",
+        items: [],
         currency,
         amountOriginal: contractValueIdr,
         amountIdrNet: contractValueIdr,
@@ -444,6 +464,8 @@ export async function createClientWithProjectAction(
         dueDate,
         paidAt: null,
         paymentMethod: "Transfer Bank IDR",
+        paymentInstructions: "",
+        notes: "",
         verifiedBy: null,
         createdAt: nowIso,
       });
@@ -571,7 +593,7 @@ export async function createClientWithProjectAction(
         success: null,
       };
     }
-  } else {
+  } else if (paymentScheme !== "manual") {
     const { error: invErr } = await supabase.from("invoices").insert({
       project_id: projectData.id,
       invoice_number: invPrefix,
@@ -969,36 +991,112 @@ export async function updateMouAction(formData: FormData) {
 // INVOICE, PASS-THROUGH & OPEX CRUD
 // ============================================================================
 
-export async function createInvoiceAction(formData: FormData) {
+export interface InvoiceActionState {
+  error: string | null;
+  success: string | null;
+}
+
+function formatSupabaseInvoiceError(message: string): string {
+  const lower = message.toLowerCase();
+  if (lower.includes("duplicate key") || lower.includes("unique")) {
+    return "Nomor invoice sudah digunakan. Silakan gunakan nomor invoice lain.";
+  }
+  if (
+    lower.includes("schema cache") ||
+    lower.includes("does not exist") ||
+    lower.includes("invoices_type_check")
+  ) {
+    return `Database Supabase perlu diperbarui terlebih dahulu (${message}). Jalankan SQL di supabase/migration_manual_invoice.sql pada Supabase SQL Editor.`;
+  }
+  return `Gagal menyimpan invoice: ${message}`;
+}
+
+export async function createInvoiceAction(
+  _prevState: InvoiceActionState,
+  formData: FormData
+): Promise<InvoiceActionState> {
   const bundle = await getCrmBundle();
   if (!bundle.currentUser.permissions.manageInvoicesAndMou) {
-    throw new Error("Akses ditolak: hanya Romi (Administrasi) atau Ryan yang dapat menerbitkan invoice.");
+    return {
+      error:
+        "Akses ditolak: hanya Romi (Administrasi) atau Ryan yang dapat menerbitkan invoice.",
+      success: null,
+    };
   }
 
   const projectId = String(formData.get("projectId") ?? "");
   const slug = String(formData.get("slug") ?? "");
-  const type = String(formData.get("type") ?? "dp_50") as InvoiceType;
-  const currency = String(formData.get("currency") ?? "IDR") as CurrencyCode;
-  const amountOriginal = Math.max(0, Number(formData.get("amountOriginal") ?? 0));
+  const manualNumber = String(formData.get("invoiceNumber") ?? "").trim();
+  const type = normalizeInvoiceType(String(formData.get("type") ?? "custom"));
+  const typeLabel = String(formData.get("typeLabel") ?? "").trim();
+  const title = String(formData.get("title") ?? "").trim();
+  const description = String(formData.get("description") ?? "").trim();
+  const items = sanitizeInvoiceItems(formData.get("itemsJson"));
+  const currency = (
+    String(formData.get("currency") ?? "IDR") === "USD" ? "USD" : "IDR"
+  ) as CurrencyCode;
+  const amountOriginal = Math.max(
+    0,
+    Number(formData.get("amountOriginal") ?? 0)
+  );
+  const rawNet = Number(formData.get("amountIdrNet") ?? 0);
   const amountIdrNet = Math.max(
     0,
-    Math.round(Number(formData.get("amountIdrNet") ?? amountOriginal))
+    Math.round(rawNet > 0 ? rawNet : currency === "IDR" ? amountOriginal : 0)
   );
   const discountLabel = String(formData.get("discountLabel") ?? "").trim();
-  const discountIdr = Math.max(0, Math.round(Number(formData.get("discountIdr") ?? 0)));
+  const discountIdr = Math.max(
+    0,
+    Math.round(Number(formData.get("discountIdr") ?? 0))
+  );
   const dueDate = String(formData.get("dueDate") ?? "") || null;
-  const paymentMethod = String(
-    formData.get("paymentMethod") ?? "Transfer Bank IDR"
+  const paymentMethod = String(formData.get("paymentMethod") ?? "").trim();
+  const paymentInstructions = String(
+    formData.get("paymentInstructions") ?? ""
   ).trim();
+  const notes = String(formData.get("notes") ?? "").trim();
 
-  if (!projectId || amountIdrNet <= 0) return;
+  const requestedStatus = String(
+    formData.get("status") ?? "unpaid"
+  ) as InvoiceStatus;
+  const status: InvoiceStatus =
+    requestedStatus === "paid" &&
+    bundle.currentUser.permissions.verifyPaymentsAndOpex
+      ? "paid"
+      : requestedStatus === "overdue"
+        ? "overdue"
+        : "unpaid";
+
+  if (!projectId) {
+    return { error: "Proyek tidak ditemukan.", success: null };
+  }
+  if (amountOriginal <= 0 || amountIdrNet <= 0) {
+    return {
+      error: "Nominal tagihan dan nominal cair IDR harus lebih dari 0.",
+      success: null,
+    };
+  }
 
   const now = new Date();
   const ym = `${now.getFullYear()}/${String(now.getMonth() + 1).padStart(2, "0")}`;
-  const invNum = nextUniqueDocNumber(
-    `INV/${ym}`,
-    bundle.invoices.map((i) => i.invoiceNumber)
-  );
+  const invNum =
+    manualNumber ||
+    nextUniqueDocNumber(
+      `INV/${ym}`,
+      bundle.invoices.map((i) => i.invoiceNumber)
+    );
+
+  if (
+    bundle.invoices.some(
+      (i) => i.invoiceNumber.toLowerCase() === invNum.toLowerCase()
+    )
+  ) {
+    return {
+      error: `Nomor invoice "${invNum}" sudah ada. Gunakan nomor lain.`,
+      success: null,
+    };
+  }
+
   const shortCode = createShortCode("ajm");
   const nowIso = now.toISOString();
 
@@ -1010,99 +1108,232 @@ export async function createInvoiceAction(formData: FormData) {
       invoiceNumber: invNum,
       shortCode,
       type,
+      typeLabel,
+      title,
+      description,
+      items,
       currency,
       amountOriginal,
       amountIdrNet,
       discountLabel,
       discountIdr,
-      status: "unpaid",
+      status,
       dueDate,
-      paidAt: null,
+      paidAt: status === "paid" ? nowIso : null,
       paymentMethod,
-      verifiedBy: null,
+      paymentInstructions,
+      notes,
+      verifiedBy: status === "paid" ? bundle.currentUser.id : null,
       createdAt: nowIso,
     });
     revalidateAllCrmPaths(slug);
-    return;
-  }
-
-  const supabase = await createServerSupabaseClient();
-  await supabase.from("invoices").insert({
-    project_id: projectId,
-    invoice_number: invNum,
-    short_code: shortCode,
-    type,
-    currency,
-    amount_original: amountOriginal,
-    amount_idr_net: amountIdrNet,
-    discount_label: discountLabel,
-    discount_idr: discountIdr,
-    status: "unpaid",
-    due_date: dueDate,
-    payment_method: paymentMethod,
-  });
-
-  revalidateAllCrmPaths(slug);
-}
-
-export async function updateInvoiceAction(formData: FormData) {
-  const bundle = await getCrmBundle();
-  if (!bundle.currentUser.permissions.manageInvoicesAndMou) {
-    throw new Error("Akses ditolak.");
-  }
-
-  const invoiceId = String(formData.get("invoiceId") ?? "");
-  const slug = String(formData.get("slug") ?? "");
-  const type = String(formData.get("type") ?? "dp_50") as InvoiceType;
-  const amountOriginal = Math.max(0, Number(formData.get("amountOriginal") ?? 0));
-  const amountIdrNet = Math.max(
-    0,
-    Math.round(Number(formData.get("amountIdrNet") ?? 0))
-  );
-  const status = String(formData.get("status") ?? "unpaid") as InvoiceStatus;
-  const dueDate = String(formData.get("dueDate") ?? "") || null;
-  const paymentMethod = String(formData.get("paymentMethod") ?? "").trim();
-
-  if (!invoiceId || amountIdrNet <= 0) return;
-
-  const nowIso = new Date().toISOString();
-
-  if (!isSupabaseServerConfigured()) {
-    const store = getDemoStore();
-    const inv = store.invoices.find((i) => i.id === invoiceId);
-    if (inv) {
-      inv.type = type;
-      inv.amountOriginal = amountOriginal;
-      inv.amountIdrNet = amountIdrNet;
-      inv.status = status;
-      inv.dueDate = dueDate;
-      if (paymentMethod) inv.paymentMethod = paymentMethod;
-      inv.paidAt = status === "paid" ? inv.paidAt ?? nowIso : null;
-      inv.verifiedBy = status === "paid" ? bundle.currentUser.id : null;
-    }
-    revalidateAllCrmPaths(slug);
-    return;
+    return {
+      error: null,
+      success: `Invoice ${invNum} berhasil diterbitkan.`,
+    };
   }
 
   const supabase = await createServerSupabaseClient();
   const actorUuid = isUuid(bundle.currentUser.id)
     ? bundle.currentUser.id
     : null;
-  await supabase
+  const { error } = await supabase.from("invoices").insert({
+    project_id: projectId,
+    invoice_number: invNum,
+    short_code: shortCode,
+    type,
+    type_label: typeLabel,
+    title,
+    description,
+    items,
+    currency,
+    amount_original: amountOriginal,
+    amount_idr_net: amountIdrNet,
+    discount_label: discountLabel,
+    discount_idr: discountIdr,
+    status,
+    due_date: dueDate,
+    paid_at: status === "paid" ? nowIso : null,
+    payment_method: paymentMethod,
+    payment_instructions: paymentInstructions,
+    notes,
+    verified_by: status === "paid" ? actorUuid : null,
+  });
+
+  if (error) {
+    return {
+      error: formatSupabaseInvoiceError(error.message),
+      success: null,
+    };
+  }
+
+  revalidateAllCrmPaths(slug);
+  return {
+    error: null,
+    success: `Invoice ${invNum} berhasil diterbitkan.`,
+  };
+}
+
+export async function updateInvoiceAction(
+  _prevState: InvoiceActionState,
+  formData: FormData
+): Promise<InvoiceActionState> {
+  const bundle = await getCrmBundle();
+  if (!bundle.currentUser.permissions.manageInvoicesAndMou) {
+    return { error: "Akses ditolak.", success: null };
+  }
+
+  const invoiceId = String(formData.get("invoiceId") ?? "");
+  const slug = String(formData.get("slug") ?? "");
+  const invoiceNumber = String(formData.get("invoiceNumber") ?? "").trim();
+  const type = normalizeInvoiceType(String(formData.get("type") ?? "custom"));
+  const typeLabel = String(formData.get("typeLabel") ?? "").trim();
+  const title = String(formData.get("title") ?? "").trim();
+  const description = String(formData.get("description") ?? "").trim();
+  const items = sanitizeInvoiceItems(formData.get("itemsJson"));
+  const currency = (
+    String(formData.get("currency") ?? "IDR") === "USD" ? "USD" : "IDR"
+  ) as CurrencyCode;
+  const amountOriginal = Math.max(
+    0,
+    Number(formData.get("amountOriginal") ?? 0)
+  );
+  const rawNet = Number(formData.get("amountIdrNet") ?? 0);
+  const amountIdrNet = Math.max(
+    0,
+    Math.round(rawNet > 0 ? rawNet : currency === "IDR" ? amountOriginal : 0)
+  );
+  const discountLabel = String(formData.get("discountLabel") ?? "").trim();
+  const discountIdr = Math.max(
+    0,
+    Math.round(Number(formData.get("discountIdr") ?? 0))
+  );
+  const requestedStatus = String(
+    formData.get("status") ?? "unpaid"
+  ) as InvoiceStatus;
+  const dueDate = String(formData.get("dueDate") ?? "") || null;
+  const paymentMethod = String(formData.get("paymentMethod") ?? "").trim();
+  const paymentInstructions = String(
+    formData.get("paymentInstructions") ?? ""
+  ).trim();
+  const notes = String(formData.get("notes") ?? "").trim();
+
+  if (!invoiceId) {
+    return { error: "ID invoice tidak ditemukan.", success: null };
+  }
+  if (!invoiceNumber) {
+    return { error: "Nomor invoice tidak boleh kosong.", success: null };
+  }
+  if (amountOriginal <= 0 || amountIdrNet <= 0) {
+    return {
+      error: "Nominal tagihan dan nominal cair IDR harus lebih dari 0.",
+      success: null,
+    };
+  }
+
+  const existing = bundle.invoices.find((i) => i.id === invoiceId);
+  if (
+    bundle.invoices.some(
+      (i) =>
+        i.id !== invoiceId &&
+        i.invoiceNumber.toLowerCase() === invoiceNumber.toLowerCase()
+    )
+  ) {
+    return {
+      error: `Nomor invoice "${invoiceNumber}" sudah digunakan invoice lain.`,
+      success: null,
+    };
+  }
+
+  const status: InvoiceStatus =
+    requestedStatus === "paid" &&
+    !bundle.currentUser.permissions.verifyPaymentsAndOpex &&
+    existing?.status !== "paid"
+      ? (existing?.status ?? "unpaid")
+      : requestedStatus;
+
+  const nowIso = new Date().toISOString();
+  const nextPaidAt =
+    status === "paid" ? (existing?.paidAt ?? nowIso) : null;
+
+  if (!isSupabaseServerConfigured()) {
+    const store = getDemoStore();
+    const inv = store.invoices.find((i) => i.id === invoiceId);
+    if (!inv) {
+      return { error: "Invoice tidak ditemukan.", success: null };
+    }
+    inv.invoiceNumber = invoiceNumber;
+    inv.type = type;
+    inv.typeLabel = typeLabel;
+    inv.title = title;
+    inv.description = description;
+    inv.items = items;
+    inv.currency = currency;
+    inv.amountOriginal = amountOriginal;
+    inv.amountIdrNet = amountIdrNet;
+    inv.discountLabel = discountLabel;
+    inv.discountIdr = discountIdr;
+    inv.status = status;
+    inv.dueDate = dueDate;
+    inv.paymentMethod = paymentMethod;
+    inv.paymentInstructions = paymentInstructions;
+    inv.notes = notes;
+    inv.paidAt = nextPaidAt;
+    inv.verifiedBy =
+      status === "paid" ? (inv.verifiedBy ?? bundle.currentUser.id) : null;
+
+    revalidateAllCrmPaths(slug);
+    revalidatePath(`/pay/${inv.shortCode}`);
+    return {
+      error: null,
+      success: `Perubahan invoice ${invoiceNumber} berhasil disimpan.`,
+    };
+  }
+
+  const supabase = await createServerSupabaseClient();
+  const actorUuid = isUuid(bundle.currentUser.id)
+    ? bundle.currentUser.id
+    : null;
+  const { error } = await supabase
     .from("invoices")
     .update({
+      invoice_number: invoiceNumber,
       type,
+      type_label: typeLabel,
+      title,
+      description,
+      items,
+      currency,
       amount_original: amountOriginal,
       amount_idr_net: amountIdrNet,
+      discount_label: discountLabel,
+      discount_idr: discountIdr,
       status,
       due_date: dueDate,
       payment_method: paymentMethod,
-      paid_at: status === "paid" ? nowIso : null,
-      verified_by: status === "paid" ? actorUuid : null,
+      payment_instructions: paymentInstructions,
+      notes,
+      paid_at: nextPaidAt,
+      verified_by:
+        status === "paid" ? (existing?.verifiedBy ?? actorUuid) : null,
     })
     .eq("id", invoiceId);
 
+  if (error) {
+    return {
+      error: formatSupabaseInvoiceError(error.message),
+      success: null,
+    };
+  }
+
   revalidateAllCrmPaths(slug);
+  if (existing?.shortCode) {
+    revalidatePath(`/pay/${existing.shortCode}`);
+  }
+  return {
+    error: null,
+    success: `Perubahan invoice ${invoiceNumber} berhasil disimpan.`,
+  };
 }
 
 export async function deleteInvoiceAction(formData: FormData) {

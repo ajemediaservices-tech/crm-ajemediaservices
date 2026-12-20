@@ -172,6 +172,9 @@ export function CreateClientForm() {
             >
               <option value="dp_50_50">DP 50% + Pelunasan 50%</option>
               <option value="full_100">Lunas 100% di Muka / Retainer</option>
+              <option value="manual">
+                Buat manual nanti (tanpa invoice otomatis)
+              </option>
             </select>
           </div>
 

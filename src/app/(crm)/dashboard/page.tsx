@@ -18,6 +18,7 @@ import { PROJECT_STAGES } from "@/lib/constants/team";
 import { getCrmBundle } from "@/lib/data/crm-repository";
 import { calculateCompanyRevenue } from "@/lib/finance/calculateSplit";
 import { formatDateId, formatIdr } from "@/lib/format";
+import { resolveInvoiceTypeLabel } from "@/lib/invoice-helpers";
 
 export default async function DashboardPage() {
   const bundle = await getCrmBundle();
@@ -229,7 +230,13 @@ export default async function DashboardPage() {
                           }
                           className="font-semibold text-slate-800 hover:text-[#0b4fb8] truncate"
                         >
-                          {cli?.name ?? inv.invoiceNumber} ({inv.type})
+                          {cli?.name ?? inv.invoiceNumber} (
+                          {resolveInvoiceTypeLabel(
+                            inv.type,
+                            inv.typeLabel,
+                            "internal"
+                          )}
+                          )
                         </Link>
                         <span className="font-bold text-amber-800 shrink-0">
                           {formatIdr(inv.amountIdrNet)}

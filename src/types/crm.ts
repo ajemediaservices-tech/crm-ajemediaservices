@@ -118,9 +118,15 @@ export type InvoiceType =
   | "pelunasan_50"
   | "full_100"
   | "retainer"
-  | "passthrough";
+  | "passthrough"
+  | "custom";
 
 export type InvoiceStatus = "unpaid" | "paid" | "overdue";
+
+export interface InvoiceLineItem {
+  description: string;
+  amount: number | null;
+}
 
 export interface Invoice {
   id: string;
@@ -128,6 +134,10 @@ export interface Invoice {
   invoiceNumber: string;
   shortCode: string;
   type: InvoiceType;
+  typeLabel?: string;
+  title?: string;
+  description?: string;
+  items?: InvoiceLineItem[];
   currency: CurrencyCode;
   amountOriginal: number;
   amountIdrNet: number;
@@ -137,6 +147,8 @@ export interface Invoice {
   dueDate: string | null;
   paidAt: string | null;
   paymentMethod: string;
+  paymentInstructions?: string;
+  notes?: string;
   verifiedBy: string | null;
   createdAt: string;
 }

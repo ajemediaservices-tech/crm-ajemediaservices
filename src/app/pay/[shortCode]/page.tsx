@@ -8,9 +8,14 @@ import {
   formatIdr,
 } from "@/lib/format";
 import {
+  resolveInvoiceTypeLabel,
+  sanitizeInvoiceItems,
+} from "@/lib/invoice-helpers";
+import {
   createServerSupabaseClient,
   isSupabaseServerConfigured,
 } from "@/lib/supabase/server";
+import type { InvoiceLineItem } from "@/types/crm";
 
 export const dynamic = "force-dynamic";
 
@@ -18,27 +23,26 @@ interface PublicInvoiceView {
   invoiceNumber: string;
   shortCode: string;
   type: string;
+  typeLabel: string;
+  title: string;
+  description: string;
+  items: InvoiceLineItem[];
   currency: "IDR" | "USD";
   amountOriginal: number;
   amountIdrNet: number;
   discountLabel: string;
+  discountIdr: number;
   status: "unpaid" | "paid" | "overdue";
   dueDate: string | null;
   paidAt: string | null;
   paymentMethod: string;
+  paymentInstructions: string;
+  notes: string;
   projectTitle: string;
   packageName: string;
   clientName: string;
   clientPic: string;
 }
-
-const TYPE_MAP: Record<string, string> = {
-  dp_50: "Pembayaran DP 50%",
-  pelunasan_50: "Pelunasan 50% (Sebelum Serah Terima)",
-  full_100: "Pembayaran Penuh 100%",
-  retainer: "Tagihan Layanan Bulanan",
-  passthrough: "Tagihan Domain / Hosting",
-};
 
 async function fetchPublicInvoice(
   shortCode: string
@@ -56,14 +60,21 @@ async function fetchPublicInvoice(
       invoiceNumber: inv.invoiceNumber,
       shortCode: inv.shortCode,
       type: inv.type,
+      typeLabel: inv.typeLabel ?? "",
+      title: inv.title ?? "",
+      description: inv.description ?? "",
+      items: sanitizeInvoiceItems(inv.items),
       currency: inv.currency,
       amountOriginal: inv.amountOriginal,
       amountIdrNet: inv.amountIdrNet,
-      discountLabel: inv.discountLabel,
+      discountLabel: inv.discountLabel ?? "",
+      discountIdr: inv.discountIdr ?? 0,
       status: inv.status,
       dueDate: inv.dueDate,
       paidAt: inv.paidAt,
-      paymentMethod: inv.paymentMethod,
+      paymentMethod: inv.paymentMethod ?? "",
+      paymentInstructions: inv.paymentInstructions ?? "",
+      notes: inv.notes ?? "",
       projectTitle: project?.title ?? "Layanan Digital ajemedia",
       packageName: project?.packageName ?? "",
       clientName: client?.name ?? "Klien ajemedia",
@@ -82,14 +93,21 @@ async function fetchPublicInvoice(
     invoiceNumber: row.invoice_number,
     shortCode: row.short_code,
     type: row.type,
+    typeLabel: row.type_label ?? "",
+    title: row.title ?? "",
+    description: row.description ?? "",
+    items: sanitizeInvoiceItems(row.items),
     currency: row.currency,
     amountOriginal: Number(row.amount_original),
     amountIdrNet: Number(row.amount_idr_net),
-    discountLabel: row.discount_label,
+    discountLabel: row.discount_label ?? "",
+    discountIdr: Number(row.discount_idr ?? 0),
     status: row.status,
     dueDate: row.due_date,
     paidAt: row.paid_at,
-    paymentMethod: row.payment_method,
+    paymentMethod: row.payment_method ?? "",
+    paymentInstructions: row.payment_instructions ?? "",
+    notes: row.notes ?? "",
     projectTitle: row.project_title,
     packageName: row.package_name,
     clientName: row.client_name,
@@ -109,6 +127,13 @@ export default async function PublicInvoicePage({
     notFound();
   }
 
+  const displayTitle = invoice.title.trim() || invoice.projectTitle;
+  const displayTypeLabel = resolveInvoiceTypeLabel(
+    invoice.type,
+    invoice.typeLabel,
+    "public"
+  );
+
   const waConfirmLink = buildWhatsappLink(
     "0851-1731-3583",
     `Halo tim ajemedia services, saya ingin konfirmasi pembayaran invoice ${invoice.invoiceNumber} (${invoice.clientName}).`
@@ -117,9 +142,9 @@ export default async function PublicInvoicePage({
   return (
     <div className="min-h-screen bg-[#f4f7fc] py-10 px-4">
       <div className="max-w-xl mx-auto rounded-2xl bg-white border border-slate-200 shadow-sm overflow-hidden">
-        <div className="bg-gradient-to-r from-[#072d6b] to-[#0b4fb8] text-white p-6 flex items-center justify-between">
+        <div className="bg-gradient-to-r from-[#072d6b] to-[#0b4fb8] text-white p-6 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="h-10 w-10 rounded-xl bg-white/15 flex items-center justify-center">
+            <div className="h-10 w-10 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
               <Rocket className="h-5 w-5 text-amber-300" />
             </div>
             <div>
@@ -131,16 +156,23 @@ export default async function PublicInvoicePage({
           </div>
 
           <span
-            className={`inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1 rounded-full ${
+            className={`inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1 rounded-full shrink-0 ${
               invoice.status === "paid"
                 ? "bg-emerald-400 text-slate-900"
-                : "bg-amber-300 text-slate-900"
+                : invoice.status === "overdue"
+                  ? "bg-red-400 text-slate-900"
+                  : "bg-amber-300 text-slate-900"
             }`}
           >
             {invoice.status === "paid" ? (
               <>
                 <CheckCircle2 className="h-3.5 w-3.5" />
                 <span>LUNAS</span>
+              </>
+            ) : invoice.status === "overdue" ? (
+              <>
+                <Clock className="h-3.5 w-3.5" />
+                <span>JATUH TEMPO</span>
               </>
             ) : (
               <>
@@ -175,32 +207,74 @@ export default async function PublicInvoicePage({
             </div>
           </div>
 
-          <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-2 text-sm">
-            <div className="flex justify-between gap-2">
-              <span className="text-slate-600">Proyek</span>
+          <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-2.5 text-sm">
+            <div className="flex justify-between gap-3">
+              <span className="text-slate-600 shrink-0">Perihal</span>
               <span className="font-bold text-slate-900 text-right">
-                {invoice.projectTitle}
+                {displayTitle}
               </span>
             </div>
-            <div className="flex justify-between gap-2">
-              <span className="text-slate-600">Termin</span>
-              <span className="font-semibold text-slate-800">
-                {TYPE_MAP[invoice.type] ?? invoice.type}
+            <div className="flex justify-between gap-3">
+              <span className="text-slate-600 shrink-0">Termin / Jenis</span>
+              <span className="font-semibold text-slate-800 text-right">
+                {displayTypeLabel}
               </span>
             </div>
-            <div className="flex justify-between gap-2">
-              <span className="text-slate-600">Metode Bayar</span>
-              <span className="font-semibold text-slate-800">
-                {invoice.paymentMethod}
-              </span>
-            </div>
-            {invoice.discountLabel && (
-              <div className="flex justify-between gap-2 text-xs text-emerald-700">
-                <span>Keterangan Promo</span>
-                <span className="font-semibold">{invoice.discountLabel}</span>
+            {invoice.paymentMethod && (
+              <div className="flex justify-between gap-3">
+                <span className="text-slate-600 shrink-0">Metode Bayar</span>
+                <span className="font-semibold text-slate-800 text-right">
+                  {invoice.paymentMethod}
+                </span>
               </div>
             )}
-            <div className="border-t border-slate-200 pt-3 flex items-center justify-between">
+
+            {invoice.description && (
+              <div className="border-t border-slate-200 pt-2.5 space-y-1">
+                <div className="text-xs font-semibold text-slate-500">
+                  Keterangan
+                </div>
+                <p className="text-xs text-slate-700 whitespace-pre-line leading-relaxed">
+                  {invoice.description}
+                </p>
+              </div>
+            )}
+
+            {invoice.items.length > 0 && (
+              <div className="border-t border-slate-200 pt-2.5 space-y-1.5">
+                <div className="text-xs font-semibold text-slate-500">
+                  Rincian Tagihan
+                </div>
+                <ul className="space-y-1.5 text-xs">
+                  {invoice.items.map((item, idx) => (
+                    <li
+                      key={`pub-item-${idx}`}
+                      className="flex items-start justify-between gap-3 text-slate-700"
+                    >
+                      <span>• {item.description}</span>
+                      {item.amount !== null && item.amount > 0 && (
+                        <span className="font-semibold text-slate-900 shrink-0">
+                          {formatCurrency(item.amount, invoice.currency)}
+                        </span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {(invoice.discountLabel || invoice.discountIdr > 0) && (
+              <div className="border-t border-slate-200 pt-2.5 flex justify-between gap-3 text-xs text-emerald-700">
+                <span>{invoice.discountLabel || "Diskon / Promo"}</span>
+                {invoice.discountIdr > 0 && (
+                  <span className="font-semibold shrink-0">
+                    - {formatIdr(invoice.discountIdr)}
+                  </span>
+                )}
+              </div>
+            )}
+
+            <div className="border-t border-slate-200 pt-3 flex items-center justify-between gap-2">
               <span className="font-bold text-slate-800">Total Tagihan</span>
               <span className="text-xl font-extrabold text-[#0b4fb8]">
                 {formatCurrency(invoice.amountOriginal, invoice.currency)}
@@ -213,6 +287,15 @@ export default async function PublicInvoicePage({
             )}
           </div>
 
+          {invoice.notes && (
+            <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-1">
+              <div className="text-xs font-bold text-slate-700">Catatan</div>
+              <p className="text-xs text-slate-600 whitespace-pre-line leading-relaxed">
+                {invoice.notes}
+              </p>
+            </div>
+          )}
+
           {invoice.status === "paid" ? (
             <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-4 text-xs text-emerald-800">
               Pembayaran telah diverifikasi pada{" "}
@@ -221,11 +304,22 @@ export default async function PublicInvoicePage({
             </div>
           ) : (
             <div className="space-y-3">
-              <div className="rounded-xl bg-blue-50 border border-blue-200 p-4 text-xs text-slate-700">
-                Setelah melakukan pembayaran via{" "}
-                <strong>{invoice.paymentMethod}</strong>, mohon kirimkan bukti
-                transfer melalui tombol WhatsApp di bawah agar tim administrasi
-                segera memproses proyek Anda.
+              <div className="rounded-xl bg-blue-50 border border-blue-200 p-4 text-xs text-slate-700 whitespace-pre-line leading-relaxed">
+                {invoice.paymentInstructions ? (
+                  invoice.paymentInstructions
+                ) : (
+                  <>
+                    Setelah melakukan pembayaran
+                    {invoice.paymentMethod ? (
+                      <>
+                        {" "}
+                        via <strong>{invoice.paymentMethod}</strong>
+                      </>
+                    ) : null}
+                    , mohon kirimkan bukti transfer melalui tombol WhatsApp di
+                    bawah agar tim administrasi segera memproses proyek Anda.
+                  </>
+                )}
               </div>
               <a
                 href={waConfirmLink}
